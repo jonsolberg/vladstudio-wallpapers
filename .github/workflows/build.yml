@@ -166,3 +166,8 @@ jobs:
             gh release create "$TAG" out/* --target "$GITHUB_SHA" \
               --title "Vladstudio Wallpapers – Android $APK, Linux $DEB, Windows $WIN" --notes "Built from ${GITHUB_SHA::7}." --latest
           fi
+          # Only the latest release is kept: remove older ones and their tags.
+          gh release view "$TAG" --json assets --jq '.assets|length' | grep -qx 4
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -vxF "$TAG" | while read -r OLD; do
+            gh release delete "$OLD" --cleanup-tag --yes
+          done || true

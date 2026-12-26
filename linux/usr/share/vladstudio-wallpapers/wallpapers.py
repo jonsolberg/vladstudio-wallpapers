@@ -367,7 +367,24 @@ class SignIn(Gtk.Window):
         if self.busy or not (self.web.get_uri() or '').startswith(ROOT + '/account'):
             return
         self.busy = True
-        cm = self.web.get_context().get_cookie_manager()
+        GLib.timeout_add(300, self.collect, 0)
+
+    def collect(self, tries):
+        """Takes over the session. It can arrive a moment after the page does, so this tries for a few seconds."""
+        if self.app.signin is not self:
+            return False        # the window was closed
+
+        def result(plan):
+            if self.app.signin is not self:
+                return
+            if plan:
+                self.app.signed_in(plan)
+                self.destroy()
+            elif tries < 8:
+                GLib.timeout_add(700, self.collect, tries + 1)
+            else:
+                self.app.signed_in('')
+                self.busy = False
 
         def got(m, res):
             try:
@@ -377,12 +394,12 @@ class SignIn(Gtk.Window):
                     ex = ex.to_unix() if hasattr(ex, 'to_unix') else None
                     rows.append((c.get_name(), c.get_value(), c.get_domain(), c.get_path(), ex, c.get_secure()))
                 self.app.site.set_cookies(rows)
-                self.app.check_account(True)
-                GLib.timeout_add(200, lambda: (self.destroy(), False)[1])
+                self.app.bg(self.app.site.plan, result, lambda e: result(''))
             except Exception as e:
                 log('sign in: %s' % e)
-                self.busy = False
-        cm.get_cookies(ROOT + '/', None, got)
+                GLib.timeout_add(200, lambda: (result(''), False)[1])
+        self.web.get_context().get_cookie_manager().get_cookies(ROOT + '/', None, got)
+        return False
 
 
 def open_uri(uri):
@@ -709,19 +726,23 @@ class App:
         self.signin = SignIn(self, WebKit2)
         self.signin.connect('destroy', lambda *_: setattr(self, 'signin', None))
 
-    def check_account(self, tell=False):
+    def signed_in(self, plan):
+        self.s.plan = plan
+        self.s.save()
+        self.show()
+        notify('Vladstudio Wallpapers', 'The sign-in did not go through' if not plan else 'Signed in with your premium account'
+               if self.premium() else 'Signed in. A free account gets the free wallpapers.')
+        if plan and not self.s.current and self.items:
+            self.apply(self.take_upcoming())
+
+    def check_account(self):
         def done(plan):
             was, self.s.plan = self.s.plan, plan
             self.s.save()
             self.show()
-            if tell:
-                notify('Vladstudio Wallpapers', 'The sign-in did not go through' if not plan else 'Signed in with your premium account'
-                       if self.premium() else 'Signed in. A free account gets the free wallpapers.')
-            elif was and not plan:
+            if was and not plan:
                 self.show_error(vlad.SignedOut())
-            if plan and not self.s.current and self.items:
-                self.apply(self.take_upcoming())
-        self.bg(self.site.plan, done, (None if tell else lambda e: None))
+        self.bg(self.site.plan, done, lambda e: None)
 
     def sign_out(self):
         self.site.sign_out()

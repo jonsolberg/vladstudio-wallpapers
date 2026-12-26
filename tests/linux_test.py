@@ -1,6 +1,7 @@
 """Runs the Linux app against tests/mock_site.py (in a virtual screen): signs in through the real window, downloads, changes wallpaper.
 VLADSTUDIO_TEST_SITE=http://127.0.0.1:8099 xvfb-run python3 tests/linux_test.py"""
-import os, sys, tempfile, time
+import functools, os, sys, tempfile, time
+print = functools.partial(print, flush=True)
 home = tempfile.mkdtemp()
 for k, d in (('XDG_CONFIG_HOME', 'c'), ('XDG_DATA_HOME', 'd'), ('XDG_CACHE_HOME', 'k')):
     os.environ[k] = os.path.join(home, d)
@@ -35,9 +36,11 @@ app.thumbs.site = type('S', (), {'preview': staticmethod(lambda slug: (_ for _ i
 app.open_picker()
 wait(lambda: len(app.items) == 60, 'list of wallpapers')
 wait(lambda: app.items[3].title == "Tom & Jerry's no. 3" and sum(i.free for i in app.items) == 6, 'titles and free ones')
+late, real = [], app.site.set_cookies
+app.site.set_cookies = lambda rows: (late.append(1), real(rows if len(late) > 2 else []))      # the session shows up late
 app.next()
 wait(lambda: app.signin is not None, 'asks to sign in')
-wait(lambda: app.s.plan == 'Premium', 'signed in through the window')
+wait(lambda: app.s.plan == 'Premium', 'signed in through the window, session arriving late')
 wait(lambda: len(applied) == 1 and app.s.current, 'first wallpaper')
 wait(lambda: size(applied[0]) == app.size_for_screen(), 'size ' + app.size_for_screen())
 app.s.size = '2560x1600'
