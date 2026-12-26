@@ -8,6 +8,7 @@ account the free ones.
   <img src="docs/screenshot-gallery.png" width="240" alt="The gallery, with sample pictures">
   <img src="docs/screenshot-settings.png" width="240" alt="Settings in dark mode">
 </p>
+<p align="center"><img src="docs/screenshot-windows.png" width="600" alt="The Windows gallery, with sample pictures"></p>
 <p align="center"><sub>Shown with sample pictures.</sub></p>
 
 - **Android 10+:** [Vladstudio.apk](https://github.com/jonsolberg/vladstudio-wallpapers/releases/latest/download/Vladstudio.apk)
