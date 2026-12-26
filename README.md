@@ -1,18 +1,24 @@
-# Vladstudio Wallpapers (Android, Windows)
+# Vladstudio Wallpapers (Android, Windows, Linux)
 
 Unofficial apps that change your wallpaper to the artwork of Vlad Gerasimov at
 [vlad.studio](https://vlad.studio/), using your own account there. A premium account gets all the wallpapers, a free
 account the free ones.
 
 <p align="center">
-  <img src="docs/screenshot-gallery.png" width="240" alt="The gallery, with sample pictures">
-  <img src="docs/screenshot-settings.png" width="240" alt="Settings in dark mode">
+  <img src="docs/screenshot-gallery.png" width="240" alt="The Android gallery">
+  <img src="docs/screenshot-viewer.png" width="240" alt="A wallpaper opened on Android">
+  <img src="docs/screenshot-dark.png" width="240" alt="Dark mode on Android">
 </p>
-<p align="center"><img src="docs/screenshot-windows.png" width="600" alt="The Windows gallery, with sample pictures"></p>
+<p align="center">
+  <img src="docs/screenshot-windows.png" width="48%" alt="The Windows gallery">
+  <img src="docs/screenshot-linux.png" width="48%" alt="The Linux gallery">
+</p>
 <p align="center"><sub>Shown with sample pictures.</sub></p>
 
 - **Android 10+:** [Vladstudio.apk](https://github.com/jonsolberg/vladstudio-wallpapers/releases/latest/download/Vladstudio.apk)
 - **Windows 10/11:** [Vladstudio-Windows.exe](https://github.com/jonsolberg/vladstudio-wallpapers/releases/latest/download/Vladstudio-Windows.exe)
+- **Ubuntu and other Debian-based Linux:** [vladstudio-wallpapers_all.deb](https://github.com/jonsolberg/vladstudio-wallpapers/releases/latest/download/vladstudio-wallpapers_all.deb),
+  then `sudo apt install ./vladstudio-wallpapers_all.deb`
 
 You sign in on vlad.studio's own page inside the app. The app keeps the session on your device and never sees your password.
 No artwork is included in the apps or in this repository.
@@ -20,6 +26,7 @@ No artwork is included in the apps or in this repository.
 ## Building
 
 - **Android:** `cd android && ./gradlew assembleRelease`
+- **Linux:** `dpkg-deb --root-owner-group -b linux out.deb`
 - **Windows:** `sh windows/build.sh` (needs `mono-devel`, `curl` and `unzip`)
 
 ## Credits

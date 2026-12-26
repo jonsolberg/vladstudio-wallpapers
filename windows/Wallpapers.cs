@@ -26,8 +26,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Vladstudio Wallpapers")]
 [assembly: AssemblyProduct("Vladstudio Wallpapers")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Jon Solberg – GNU GPL v3")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace JonSolberg.Vladstudio
 {
@@ -75,7 +75,7 @@ namespace JonSolberg.Vladstudio
 
     class App : ApplicationContext, IGalleryHost
     {
-        public const string Version = "1.1";
+        public const string Version = "1.2";
         const string Kofi = "https://ko-fi.com/jonsolberg";
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "vladstudio-wallpapers";
         static readonly string[] Weekdays = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };

@@ -52,6 +52,13 @@ jobs:
           sudo apt-get install -y -q mono-devel
           sh windows/build.sh
 
+      - name: Build the Linux package
+        run: |
+          chmod 755 linux/DEBIAN/postinst linux/usr/bin/vladstudio-wallpapers
+          cp -r linux /tmp/pkg
+          echo "Installed-Size: $(du -sk /tmp/pkg/usr | cut -f1)" >> /tmp/pkg/DEBIAN/control
+          dpkg-deb --root-owner-group -b /tmp/pkg out/vladstudio-wallpapers_all.deb
+
       - uses: actions/upload-artifact@v4
         with:
           name: vladstudio
@@ -82,6 +89,22 @@ jobs:
         with:
           name: windows-test
           path: ~/AppData/Local/vladstudio-wallpapers/gallery*.png
+
+  linux-test:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vladstudio
+          path: out
+      - name: Install, sign in and download from the stand-in site
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb dbus-x11 ./out/vladstudio-wallpapers_all.deb
+          python3 tests/mock_site.py 8099 & sleep 1
+          VLADSTUDIO_TEST_SITE=http://127.0.0.1:8099 dbus-run-session xvfb-run -a -s "-screen 0 1920x1080x24" /usr/bin/python3 tests/linux_test.py
 
   android-test:
     needs: build
@@ -119,7 +142,7 @@ jobs:
           path: "*.png"
 
   release:
-    needs: [build, windows-test, android-test]
+    needs: [build, windows-test, linux-test, android-test]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -134,11 +157,12 @@ jobs:
         run: |
           APK=$(grep -oP 'versionName = "\K[^"]+' android/app/build.gradle.kts)
           WIN=$(grep -oP 'const string Version = "\K[^"]+' windows/Wallpapers.cs)
-          TAG="android-$APK-windows-$WIN"
+          DEB=$(grep -oP '^Version: \K.+' linux/DEBIAN/control)
+          TAG="android-$APK-linux-$DEB-windows-$WIN"
           cp out/Vladstudio.apk "out/Vladstudio-$APK.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/* --clobber
           else
             gh release create "$TAG" out/* --target "$GITHUB_SHA" \
-              --title "Vladstudio Wallpapers – Android $APK, Windows $WIN" --notes "Built from ${GITHUB_SHA::7}." --latest
+              --title "Vladstudio Wallpapers – Android $APK, Linux $DEB, Windows $WIN" --notes "Built from ${GITHUB_SHA::7}." --latest
           fi

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Vladstudio Wallpapers
+GenericName=Wallpaper changer
+Comment=Vlad Gerasimov's artwork from vlad.studio as your wallpaper (unofficial)
+Exec=vladstudio-wallpapers
+Icon=vladstudio-wallpapers
+Terminal=false
+Categories=Utility;GTK;
+Keywords=wallpaper;background;desktop;vladstudio;
+StartupNotify=false
