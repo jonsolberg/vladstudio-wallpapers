@@ -1,0 +1,144 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Test the site code
+        run: |
+          python3 tests/mock_site.py 8099 & sleep 1
+          javac -d /tmp/t android/app/src/main/java/se/jonsolberg/vladstudio/Site.java tests/SiteTest.java
+          java -cp /tmp/t se.jonsolberg.vladstudio.SiteTest http://127.0.0.1:8099
+
+      - name: Decode signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key secret – the APK will be debug-signed."
+          fi
+
+      - name: Build the Android app
+        working-directory: android
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          mkdir -p ../out
+          cp app/build/outputs/apk/release/app-release.apk ../out/Vladstudio.apk
+
+      - name: Build the Windows app
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mono-devel
+          sh windows/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vladstudio
+          path: out/
+
+  windows-test:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vladstudio
+          path: out
+      - name: Sign in and download from the stand-in site
+        shell: pwsh
+        run: |
+          Start-Process python -ArgumentList "tests/mock_site.py","8099" -NoNewWindow
+          Start-Sleep 3
+          $env:VLADSTUDIO_TEST_SITE = "http://127.0.0.1:8099"
+          $p = Start-Process out/Vladstudio-Windows.exe -ArgumentList "--portable","--selftest" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Output "timed out" }
+          $d = "$env:LOCALAPPDATA/vladstudio-wallpapers"
+          Get-Content "$d/selftest.txt" -Encoding utf8
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-test
+          path: ~/AppData/Local/vladstudio-wallpapers/gallery.png
+
+  android-test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vladstudio
+          path: out
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Start the app offline and look for crashes
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          script: |
+            adb shell svc wifi disable; adb shell svc data disable
+            adb install out/Vladstudio.apk
+            adb logcat -c
+            adb shell am start -W -n se.jonsolberg.vladstudio/.MainActivity
+            sleep 12
+            adb exec-out screencap -p > main.png
+            adb shell input tap 160 520
+            sleep 4
+            adb exec-out screencap -p > second.png
+            adb shell pidof se.jonsolberg.vladstudio
+            if adb logcat -d | grep -A 15 "FATAL EXCEPTION"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-test
+          path: "*.png"
+
+  release:
+    needs: [build, windows-test, android-test]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vladstudio
+          path: out
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(grep -oP 'versionName = "\K[^"]+' android/app/build.gradle.kts)
+          WIN=$(grep -oP 'const string Version = "\K[^"]+' windows/Wallpapers.cs)
+          TAG="android-$APK-windows-$WIN"
+          cp out/Vladstudio.apk "out/Vladstudio-$APK.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* --target "$GITHUB_SHA" \
+              --title "Vladstudio Wallpapers – Android $APK, Windows $WIN" --notes "Built from ${GITHUB_SHA::7}." --latest
+          fi
