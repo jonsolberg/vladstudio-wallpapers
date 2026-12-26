@@ -81,7 +81,7 @@ jobs:
         if: always()
         with:
           name: windows-test
-          path: ~/AppData/Local/vladstudio-wallpapers/gallery.png
+          path: ~/AppData/Local/vladstudio-wallpapers/gallery*.png
 
   android-test:
     needs: build

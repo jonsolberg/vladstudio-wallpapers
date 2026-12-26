@@ -26,8 +26,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Vladstudio Wallpapers")]
 [assembly: AssemblyProduct("Vladstudio Wallpapers")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Jon Solberg – GNU GPL v3")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace JonSolberg.Vladstudio
 {
@@ -75,7 +75,7 @@ namespace JonSolberg.Vladstudio
 
     class App : ApplicationContext, IGalleryHost
     {
-        public const string Version = "1.0";
+        public const string Version = "1.1";
         const string Kofi = "https://ko-fi.com/jonsolberg";
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "vladstudio-wallpapers";
         static readonly string[] Weekdays = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
@@ -108,11 +108,7 @@ namespace JonSolberg.Vladstudio
         Item upcoming;
         bool busy;
         DateTime lastCheck = DateTime.MinValue;
-        readonly Dictionary<string, Image> thumbs = new Dictionary<string, Image>();
-        readonly List<string> thumbOrder = new List<string>();
-        readonly HashSet<string> thumbsWanted = new HashSet<string>(), thumbsFailed = new HashSet<string>();
-        readonly Stack<Item> thumbQueue = new Stack<Item>();
-        int thumbWorkers;
+        ThumbStore thumbs;
 
         public App()
         {
@@ -120,6 +116,7 @@ namespace JonSolberg.Vladstudio
             Directory.CreateDirectory(ThumbDir);
             ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
             s = LoadSettings();
+            thumbs = new ThumbStore(ThumbDir, 1.6, i => site.Preview(i.Slug), (work, done, err) => Bg(work, done, err));
             items = LoadList();
             tray = new NotifyIcon {
                 Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath),
@@ -478,7 +475,7 @@ namespace JonSolberg.Vladstudio
             Save();
         }
 
-        void SetFav(Item it, bool on)
+        public void SetFav(Item it, bool on)
         {
             if (it == null) return;
             if (on && !s.favs.Contains(it.Slug)) s.favs.Add(it.Slug);
@@ -594,12 +591,57 @@ namespace JonSolberg.Vladstudio
 
         // ------------------------------------------------------------------ the gallery window
 
+        public string GalleryTitle { get { return "Vladstudio Wallpapers"; } }
+        public string GalleryHint
+        {
+            get
+            {
+                var sc = ScreenPx();
+                return items.Count + " wallpapers © Vlad Gerasimov · your screen " + sc.Width + "×" + sc.Height + " gets " + PictureSize().Replace('x', '×') + " · "
+                    + (SignedIn ? "click one to use it" : "sign in to use them");
+            }
+        }
+        public string GalleryButton { get { return SignedIn ? null : "Sign in to vlad.studio…"; } }
+        public void GalleryButtonClicked() { SignIn(); }
+
+        /// <summary>A picture wall: plaster, thin frames, a label under each picture.</summary>
+        public GalleryLook Look
+        {
+            get
+            {
+                Func<int, Color> c = GalleryLook.Rgb;
+                return DarkMode
+                    ? new GalleryLook { Back = c(0x191b1a), Ink = c(0xebe8df), Muted = c(0xa3a89f), Accent = c(0xd9a441), Field = c(0x2a2d2b), Frame = c(0x0c0c0b), Mat = c(0x34372f), Framed = true, Shape = 1.6 }
+                    : new GalleryLook { Back = c(0xe9e6de), Ink = c(0x1d211f), Muted = c(0x5c625d), Accent = c(0x1f7a5c), Field = c(0xf8f6f1), Frame = c(0x2a2622), Mat = c(0xfbfaf6), Framed = true, Shape = 1.6 };
+            }
+        }
+
+        static readonly string[][] Views = {
+            new[] { "All wallpapers", "all" }, new[] { "Free", "free" }, new[] { "Skipped", "hidden" }, new[] { "Most popular", "q:best" },
+            new[] { "Favourites on the site", "q:favorites" }, new[] { "Christmas", "q:christmas" }, new[] { "Love", "q:love" }, new[] { "Abstract", "q:abstract" },
+            new[] { "Space", "q:space" }, new[] { "Halloween", "q:halloween" }, new[] { "Creatures", "q:creatures" }, new[] { "Maps", "q:maps" },
+            new[] { "Music", "q:music" }, new[] { "Nature", "q:nature" }, new[] { "Books", "q:book" }, new[] { "Houses", "q:house" },
+            new[] { "Trees", "q:tree" }, new[] { "Happy", "q:happy" }, new[] { "Sad", "q:sad" } };
+        public string[][] GalleryViews { get { return Views; } }
+        public bool InView(Item it, string key) { return key == "hidden" ? IsHidden(it.Slug) : !IsHidden(it.Slug) && (key != "free" || it.Free); }
+
+        public Item NowItem { get { return Find(s.current); } }
+        public Item PreviousItem { get { return s.history.Count > 0 ? Find(s.history[0]) : null; } }
+        public Item NextItem { get { return SignedIn ? Upcoming() : null; } }
+        public Image Thumb(Item it, Action<Image> ready) { return thumbs.Get(it, ready); }
+        public void GoNext() { Next(); }
+
+        public void Extras(Item it, ContextMenuStrip m)
+        {
+            m.Items.Add(IsHidden(it.Slug) ? "Use in rotation again" : "Skip this one from now on", null, (o, e) => ToggleHidden(it));
+            m.Items.Add("Save a copy to Pictures", null, (o, e) => SaveCopy(it));
+            m.Items.Add("See it on vlad.studio", null, (o, e) => OpenPage(it));
+        }
+
         public List<Item> Items { get { return items; } }
-        public string Current { get { return s.current; } }
         public bool IsFav(string slug) { return s.favs.Contains(slug); }
         public bool IsHidden(string slug) { return s.hidden.Contains(slug); }
-        public void Use(Item it) { Apply(it); }
-        public void ToggleFav(Item it) { SetFav(it, !s.favs.Contains(it.Slug)); }
+        public void Use(Item it) { if (SignedIn) Apply(it); else SignIn(); }
         public void ToggleHidden(Item it) { Set(() => { if (!s.hidden.Remove(it.Slug)) s.hidden.Add(it.Slug); }); }
         public void OpenPage(Item it) { Open(Site.Home + "/wallpaper/" + it.Slug); }
 
@@ -612,7 +654,7 @@ namespace JonSolberg.Vladstudio
         {
             if (gallery == null)
             {
-                gallery = new GalleryForm(this, DarkMode);
+                gallery = new GalleryForm(this);
                 gallery.FormClosed += (o, e) => gallery = null;
                 gallery.Show();
             }
@@ -637,64 +679,6 @@ namespace JonSolberg.Vladstudio
             }
         }
 
-        /// <summary>A small picture, or null while it is being fetched. The newest requests go first, so scrolling stays quick.</summary>
-        public Image Thumb(Item it, Action ready)
-        {
-            Image img;
-            if (thumbs.TryGetValue(it.Slug, out img)) return img;
-            if (thumbsFailed.Contains(it.Slug) || !thumbsWanted.Add(it.Slug)) return null;
-            thumbQueue.Push(it);
-            if (thumbWorkers < 4) { thumbWorkers++; NextThumb(ready); }
-            return null;
-        }
-
-        void NextThumb(Action ready)
-        {
-            if (thumbQueue.Count == 0) { thumbWorkers--; return; }
-            while (thumbQueue.Count > 60) thumbsWanted.Remove(DropOldest().Slug);   // scrolled past long ago
-            var it = thumbQueue.Pop();
-            Bg(() => LoadThumb(it.Slug), img => {
-                thumbsWanted.Remove(it.Slug);
-                thumbs[it.Slug] = img;
-                thumbOrder.Add(it.Slug);
-                if (thumbOrder.Count > 200)
-                {
-                    thumbs[thumbOrder[0]].Dispose();
-                    thumbs.Remove(thumbOrder[0]);
-                    thumbOrder.RemoveAt(0);
-                }
-                ready();
-                NextThumb(ready);
-            }, e => { thumbsWanted.Remove(it.Slug); thumbsFailed.Add(it.Slug); NextThumb(ready); });
-        }
-
-        Item DropOldest()
-        {
-            var a = thumbQueue.ToArray();   // newest first
-            thumbQueue.Clear();
-            for (int i = a.Length - 2; i >= 0; i--) thumbQueue.Push(a[i]);
-            return a[a.Length - 1];
-        }
-
-        Image LoadThumb(string slug)
-        {
-            string f = Path.Combine(ThumbDir, slug + ".jpg");
-            if (File.Exists(f))
-                try { using (var src = Image.FromFile(f)) return new Bitmap(src); } catch { }
-            using (var ms = new MemoryStream(site.Preview(slug)))
-            using (var src = Image.FromStream(ms))
-            {
-                var b = new Bitmap(480, 300);
-                using (var g = Graphics.FromImage(b))
-                {
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(src, new Rectangle(0, 0, b.Width, b.Height));
-                }
-                b.Save(f, System.Drawing.Imaging.ImageFormat.Jpeg);
-                return b;
-            }
-        }
-
         ToolStripMenuItem Entry(string text, Action click = null, bool enabled = true)
         {
             var mi = new ToolStripMenuItem(text) { Enabled = enabled };
@@ -716,6 +700,28 @@ namespace JonSolberg.Vladstudio
             return mi;
         }
 
+        /// <summary>A menu line with a small picture of the wallpaper (filled in when it has been downloaded).</summary>
+        ToolStripMenuItem Pic(string label, Item it, Action click)
+        {
+            var mi = Entry(label, click);
+            if (it == null) return mi;
+            mi.ImageScaling = ToolStripItemImageScaling.None;
+            var img = Thumb(it, i => { if (!mi.IsDisposed) mi.Image = Small(i); });
+            if (img != null) mi.Image = Small(img);
+            return mi;
+        }
+
+        static Image Small(Image src)
+        {
+            var b = new Bitmap(64, 40);
+            using (var g = Graphics.FromImage(b))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(src, new Rectangle(0, 0, b.Width, b.Height));
+            }
+            return b;
+        }
+
         void Build()
         {
             var m = new ContextMenuStrip { ShowImageMargin = true };
@@ -724,13 +730,15 @@ namespace JonSolberg.Vladstudio
             var up = Upcoming();
 
             if (!SignedIn) m.Items.Add(Entry("Sign in to vlad.studio…", SignIn));
-            if (cur != null) m.Items.Add(Entry("Now: " + cur.Title, () => OpenPage(cur)));
-            var next = Entry(up != null ? "Next wallpaper  (" + up.Title + ")" : "Next wallpaper", Next, true);
+            if (cur != null) m.Items.Add(Pic("Now: " + cur.Title, cur, () => OpenPage(cur)));
+            var next = Pic(up != null && SignedIn ? "Next: " + up.Title : "Next wallpaper", SignedIn ? up : null, Next);
             next.Font = new Font(next.Font, FontStyle.Bold);
             m.Items.Add(next);
-            m.Items.Add(Entry("Previous wallpaper", Previous, s.history.Count > 0));
-
-            m.Items.Add(Entry("Choose a wallpaper…", OpenGallery));
+            var prev = PreviousItem;
+            var back = Pic(prev != null ? "Previous: " + prev.Title : "Previous wallpaper", prev, Previous);
+            back.Enabled = prev != null;
+            m.Items.Add(back);
+            m.Items.Add(Entry("Browse all wallpapers…", OpenGallery));
             if (cur != null)
             {
                 m.Items.Add(Check("★ Favourite", s.favs.Contains(cur.Slug), on => SetFav(cur, on)));

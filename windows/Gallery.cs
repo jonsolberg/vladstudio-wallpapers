@@ -1,311 +1,458 @@
 /*
- * Vladstudio Wallpapers – a tray app for Windows (unofficial).
+ * The gallery window, shared by Wallpapers from jonsolberg.se and Vladstudio Wallpapers (Windows).
+ * It works like the one in the Linux app: Previous, Now and Next on top, all wallpapers below, one click to use one.
  * Copyright (C) 2026 Jon Solberg. Licensed under the GNU GPL v3 (see LICENSE).
  */
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace JonSolberg.Vladstudio
 {
-    /// <summary>The colours of the picture wall, light or dark.</summary>
-    class Palette
+    /// <summary>The colours and picture style of the window.</summary>
+    class GalleryLook
     {
-        public Color Wall, Ink, Muted, Frame, Mat, Accent, OnAccent, Field;
-        public static Palette For(bool dark)
-        {
-            return dark
-                ? new Palette { Wall = C(0x191b1a), Ink = C(0xebe8df), Muted = C(0xa3a89f), Frame = C(0x0c0c0b), Mat = C(0x34372f), Accent = C(0xd9a441), OnAccent = C(0x1d1a12), Field = C(0x2a2d2b) }
-                : new Palette { Wall = C(0xe9e6de), Ink = C(0x1d211f), Muted = C(0x5c625d), Frame = C(0x2a2622), Mat = C(0xfbfaf6), Accent = C(0x1f4d3f), OnAccent = C(0xf4f2ec), Field = C(0xf8f6f1) };
-        }
-        static Color C(int rgb) { return Color.FromArgb(255, Color.FromArgb(rgb)); }
+        public Color Back, Ink, Muted, Accent, Field, Frame, Mat;
+        public bool Framed;          // pictures hang in frames
+        public double Shape = 16 / 9.0;
+        public static Color Rgb(int rgb) { return Color.FromArgb(255, Color.FromArgb(rgb)); }
     }
 
-    /// <summary>What the gallery needs from the app.</summary>
+    /// <summary>What the window needs from the app.</summary>
     interface IGalleryHost
     {
+        string GalleryTitle { get; }
+        string GalleryHint { get; }             // the line under Previous, Now and Next
+        string GalleryButton { get; }           // an extra button beside that line, or null
+        void GalleryButtonClicked();
+        GalleryLook Look { get; }
+        string[][] GalleryViews { get; }        // {label, key}; null for none. Keys "q:word" are looked up with Search
+        bool InView(Item it, string key);
+        void Search(string q, Action<HashSet<string>> done);   // null when the app has nothing to look up
         List<Item> Items { get; }
-        string Current { get; }
+        Item NowItem { get; }
+        Item PreviousItem { get; }
+        Item NextItem { get; }
         bool IsFav(string slug);
-        bool IsHidden(string slug);
-        bool SignedIn { get; }
-        bool Premium { get; }
-        Image Thumb(Item it, Action ready);
+        Image Thumb(Item it, Action<Image> ready);
         void Use(Item it);
-        void ToggleFav(Item it);
-        void ToggleHidden(Item it);
-        void SaveCopy(Item it);
-        void OpenPage(Item it);
-        void SignIn();
-        void Search(string q, Action<HashSet<string>> done);
+        void GoNext();
+        void SetFav(Item it, bool on);
+        void Extras(Item it, ContextMenuStrip menu);   // more choices when right-clicking a picture
     }
 
-    /// <summary>A window with all wallpapers hanging on a wall. Double-click one to use it.</summary>
+    /// <summary>Small pictures: a few at a time, the last asked for first, kept on disk and the latest ones in memory.</summary>
+    class ThumbStore
+    {
+        const int W = 480, Keep = 240, Workers = 4;
+        readonly string dir;
+        readonly double shape;
+        readonly Func<Item, byte[]> fetch;
+        readonly Action<Func<Image>, Action<Image>, Action<Exception>> background;
+        readonly Dictionary<string, Image> have = new Dictionary<string, Image>();
+        readonly List<string> order = new List<string>();
+        readonly Dictionary<string, List<Action<Image>>> waiting = new Dictionary<string, List<Action<Image>>>();
+        readonly Dictionary<string, DateTime> failed = new Dictionary<string, DateTime>();
+        readonly List<Item> queue = new List<Item>();
+        int working;
+
+        public ThumbStore(string dir, double shape, Func<Item, byte[]> fetch, Action<Func<Image>, Action<Image>, Action<Exception>> background)
+        {
+            this.dir = dir; this.shape = shape; this.fetch = fetch; this.background = background;
+            Directory.CreateDirectory(dir);
+        }
+
+        /// <summary>The picture if we have it; otherwise null now and the real one through ready later.</summary>
+        public Image Get(Item it, Action<Image> ready)
+        {
+            Image img;
+            if (have.TryGetValue(it.Slug, out img)) { order.Remove(it.Slug); order.Add(it.Slug); return img; }
+            DateTime when;
+            if (failed.TryGetValue(it.Slug, out when) && DateTime.Now - when < TimeSpan.FromMinutes(5)) return null;
+            List<Action<Image>> w;
+            if (waiting.TryGetValue(it.Slug, out w)) { if (!w.Contains(ready)) w.Add(ready); return null; }
+            waiting[it.Slug] = new List<Action<Image>> { ready };
+            queue.Add(it);
+            if (queue.Count > 120) { waiting.Remove(queue[0].Slug); queue.RemoveAt(0); }   // scrolled past long ago
+            if (working < Workers) { working++; Work(); }
+            return null;
+        }
+
+        void Work()
+        {
+            if (queue.Count == 0) { working--; return; }
+            var it = queue[queue.Count - 1];
+            queue.RemoveAt(queue.Count - 1);
+            background(() => Load(it), img => {
+                have[it.Slug] = img;
+                order.Add(it.Slug);
+                while (order.Count > Keep) { have[order[0]].Dispose(); have.Remove(order[0]); order.RemoveAt(0); }
+                var w = waiting[it.Slug];
+                waiting.Remove(it.Slug);
+                foreach (var ready in w) ready(img);
+                Work();
+            }, e => { failed[it.Slug] = DateTime.Now; waiting.Remove(it.Slug); Work(); });
+        }
+
+        Image Load(Item it)
+        {
+            string f = Path.Combine(dir, it.Slug + ".jpg");
+            if (File.Exists(f))
+                try { using (var src = Image.FromFile(f)) return Fit(src); } catch { }
+            using (var ms = new MemoryStream(fetch(it)))
+            using (var src = Image.FromStream(ms))
+            {
+                var b = Fit(src);
+                try { b.Save(f, System.Drawing.Imaging.ImageFormat.Jpeg); } catch { }
+                return b;
+            }
+        }
+
+        Bitmap Fit(Image src)
+        {
+            var b = new Bitmap(W, (int)Math.Round(W / shape));
+            using (var g = Graphics.FromImage(b))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(src, new Rectangle(0, 0, b.Width, b.Height));
+            }
+            return b;
+        }
+    }
+
+    /// <summary>Dark title bar, scroll bars and lists, where Windows has them.</summary>
+    static class DarkParts
+    {
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        static extern int SetWindowTheme(IntPtr window, string app, string ids);
+
+        public static void Title(Form f) { int on = 1; try { DwmSetWindowAttribute(f.Handle, 20, ref on, 4); } catch { } }
+        public static void Bars(Control x, string theme) { try { SetWindowTheme(x.Handle, theme, null); } catch { } }
+    }
+
     class GalleryForm : Form
     {
-        static readonly string[][] Views = {
-            new[] { "All wallpapers", "all" }, new[] { "My favourites", "favs" }, new[] { "Free", "free" }, new[] { "Skipped", "hidden" },
-            new[] { "Most popular", "q:best" }, new[] { "Favourites on the site", "q:favorites" }, new[] { "Christmas", "q:christmas" }, new[] { "Love", "q:love" },
-            new[] { "Abstract", "q:abstract" }, new[] { "Space", "q:space" }, new[] { "Halloween", "q:halloween" }, new[] { "Creatures", "q:creatures" },
-            new[] { "Maps", "q:maps" }, new[] { "Music", "q:music" }, new[] { "Nature", "q:nature" }, new[] { "Books", "q:book" },
-            new[] { "Houses", "q:house" }, new[] { "Trees", "q:tree" }, new[] { "Happy", "q:happy" }, new[] { "Sad", "q:sad" } };
-
         readonly IGalleryHost host;
-        readonly Palette c;
-        readonly Wall wall;
+        readonly GalleryLook c;
+        readonly float k;
+        readonly Cards top, all;
+        readonly Button next = new Button { Text = "Next wallpaper", FlatStyle = FlatStyle.Flat }, extra = new Button { FlatStyle = FlatStyle.Flat };
+        readonly CheckBox favs = new CheckBox { Text = "★ Favourites only", Appearance = Appearance.Button, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleCenter };
         readonly ComboBox view = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
-        readonly TextBox find = new TextBox { BorderStyle = BorderStyle.FixedSingle };
-        readonly Button search = new Button { Text = "Search", FlatStyle = FlatStyle.Flat }, use = new Button { Text = "Use as wallpaper", FlatStyle = FlatStyle.Flat };
-        readonly Label status = new Label { AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+        readonly TextBox search = new TextBox { BorderStyle = BorderStyle.FixedSingle };
+        readonly Label searchLabel = new Label { Text = "Search", TextAlign = ContentAlignment.MiddleRight }, hint = new Label { AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         readonly Dictionary<string, HashSet<string>> found = new Dictionary<string, HashSet<string>>();
-        string filter = "all";
+        readonly Timer typing = new Timer { Interval = 700 };
+        string progress;
 
-        public GalleryForm(IGalleryHost host, bool dark)
+        public GalleryForm(IGalleryHost host)
         {
             this.host = host;
-            c = Palette.For(dark);
-            Text = "Vladstudio Wallpapers";
+            c = host.Look;
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) k = g.DpiX / 96f;
+            Text = host.GalleryTitle;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Segoe UI", 9.75f);
-            BackColor = c.Wall; ForeColor = c.Ink;
+            BackColor = c.Back; ForeColor = c.Ink;
             StartPosition = FormStartPosition.CenterScreen;
-            float k = Zoom();
             var area = Screen.PrimaryScreen.WorkingArea;
-            ClientSize = new Size(Math.Min((int)(1080 * k), area.Width - 40), Math.Min((int)(740 * k), area.Height - 80));
-            MinimumSize = new Size((int)(620 * k), (int)(420 * k));
-            wall = new Wall(host, c, k) { Font = Font };
-            wall.Chosen += Use;
-            wall.Picked += ShowStatus;
-            foreach (var v in Views) view.Items.Add(v[0]);
-            view.SelectedIndex = 0;
-            view.SelectedIndexChanged += (o, e) => { if (view.SelectedIndex >= 0) Pick(Views[view.SelectedIndex][1]); };
-            find.KeyDown += (o, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Find(); } };
-            search.Click += (o, e) => Find();
-            use.Click += (o, e) => { if (!host.SignedIn) host.SignIn(); else if (wall.Selected != null) Use(wall.Selected); };
-            foreach (var x in new Control[] { view, find }) { x.BackColor = c.Field; x.ForeColor = c.Ink; }
-            search.ForeColor = c.Ink; search.FlatAppearance.BorderColor = c.Ink;
-            use.BackColor = c.Accent; use.ForeColor = c.OnAccent; use.FlatAppearance.BorderSize = 0;
-            view.AccessibleName = "Show"; find.AccessibleName = "Search wallpapers";
-            Controls.AddRange(new Control[] { view, find, search, use, status, wall });
+            ClientSize = new Size(Math.Min((int)(1060 * k), area.Width - 40), Math.Min((int)(780 * k), area.Height - 80));
+            MinimumSize = new Size((int)(700 * k), (int)(480 * k));
+
+            top = new Cards(host, c, k, false) { Font = Font, AccessibleName = "Previous, now and next", TabIndex = 5 };
+            all = new Cards(host, c, k, true) { Font = Font, AccessibleName = "All wallpapers", TabIndex = 7 };
+            next.TabIndex = 0; favs.TabIndex = 1; view.TabIndex = 2; search.TabIndex = 3; extra.TabIndex = 6;
+            foreach (var b in new ButtonBase[] { next, favs, extra })
+            {
+                b.ForeColor = c.Ink;
+                b.FlatAppearance.BorderColor = c.Muted;
+                b.FlatAppearance.MouseOverBackColor = c.Field;
+                b.FlatAppearance.CheckedBackColor = c.Field;
+            }
+            foreach (var x in new Control[] { view, search }) { x.BackColor = c.Field; x.ForeColor = c.Ink; }
+            hint.ForeColor = c.Muted;
+            search.AccessibleName = "Search wallpapers"; view.AccessibleName = "Show";
+            view.Visible = host.GalleryViews != null;
+            if (host.GalleryViews != null)
+            {
+                foreach (var v in host.GalleryViews) view.Items.Add(v[0]);
+                view.SelectedIndex = 0;
+            }
+            next.Click += (o, e) => host.GoNext();
+            extra.Click += (o, e) => host.GalleryButtonClicked();
+            favs.CheckedChanged += (o, e) => Filter();
+            view.SelectedIndexChanged += (o, e) => { LookUp(ViewKey); Filter(); };
+            search.TextChanged += (o, e) => { typing.Stop(); typing.Start(); Filter(); };
+            search.KeyDown += (o, e) => {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; LookUpTyped(); }
+                if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; search.Text = ""; }
+            };
+            typing.Tick += (o, e) => LookUpTyped();
+            Controls.AddRange(new Control[] { next, favs, view, searchLabel, search, top, hint, extra, all });
+            if (c.Back.GetBrightness() < .5f)
+            {
+                HandleCreated += (o, e) => DarkParts.Title(this);
+                all.HandleCreated += (o, e) => DarkParts.Bars(all, "DarkMode_Explorer");
+                view.HandleCreated += (o, e) => DarkParts.Bars(view, "DarkMode_CFD");
+            }
             Resize += (o, e) => Arrange();
             Arrange();
             Reload();
         }
 
-        float Zoom()
+        protected override void Dispose(bool disposing)
         {
-            using (var g = Graphics.FromHwnd(IntPtr.Zero)) return g.DpiX / 96f;
+            if (disposing) typing.Dispose();
+            base.Dispose(disposing);
         }
+
+        string ViewKey { get { return host.GalleryViews == null || view.SelectedIndex < 0 ? "all" : host.GalleryViews[view.SelectedIndex][1]; } }
+        string Typed { get { return search.Text.Trim().ToLowerInvariant(); } }
 
         void Arrange()
         {
-            float k = Zoom();
-            int m = (int)(18 * k), h = view.Height, y = (int)(14 * k), b = (int)(34 * k);
-            view.SetBounds(m, y, (int)(210 * k), h);
-            int sw = (int)(84 * k);
-            search.SetBounds(ClientSize.Width - m - sw, y, sw, h);
-            int fw = Math.Min((int)(280 * k), search.Left - view.Right - m - (int)(8 * k));
-            find.SetBounds(search.Left - (int)(8 * k) - fw, y, fw, h);
-            int uw = (int)(150 * k), foot = b + (int)(20 * k);
-            use.SetBounds(ClientSize.Width - m - uw, ClientSize.Height - foot + (int)(10 * k), uw, b);
-            status.SetBounds(m, use.Top, use.Left - 2 * m, b);
-            wall.SetBounds(0, y + h + (int)(12 * k), ClientSize.Width, ClientSize.Height - foot - y - h - (int)(12 * k));
+            if (all == null || ClientSize.Width == 0) return;
+            int m = (int)(16 * k), gap = (int)(8 * k), y = m - gap / 2, h = Math.Max(view.PreferredSize.Height, (int)(28 * k)), right = ClientSize.Width - m;
+            next.SetBounds(m, y, (int)(124 * k), h);
+            favs.SetBounds(next.Right + gap, y, (int)(142 * k), h);
+            view.SetBounds(favs.Right + gap, y + (h - view.Height) / 2, (int)(172 * k), view.Height);
+            int from = view.Visible ? view.Right : favs.Right, lw = (int)(54 * k), sw = Math.Min((int)(220 * k), right - from - lw - 2 * gap);
+            search.SetBounds(right - sw, y + (h - search.Height) / 2, sw, search.Height);
+            searchLabel.SetBounds(search.Left - lw - gap / 2, y, lw, h);
+            top.SetBounds(0, y + h + gap, ClientSize.Width, top.RowHeight + gap);
+            int ew = extra.Visible ? (int)(180 * k) : 0;
+            extra.SetBounds(right - ew, top.Bottom, ew, h);
+            hint.SetBounds(m, top.Bottom, right - ew - m - gap, h);
+            all.SetBounds(0, hint.Bottom + gap / 2, ClientSize.Width, ClientSize.Height - hint.Bottom - gap / 2);
         }
 
-        void Find()
-        {
-            string q = find.Text.Trim().ToLowerInvariant();
-            view.SelectedIndex = -1;
-            if (q.Length == 0) view.SelectedIndex = 0; else Pick("q:" + q);
-        }
-
-        void Pick(string f)
-        {
-            filter = f;
-            if (f.StartsWith("q:") && !found.ContainsKey(f))
-            {
-                wall.Message = "Searching vlad.studio…";
-                wall.Show(new List<Item>());
-                host.Search(f.Substring(2), r => { if (IsDisposed) return; if (r != null) found[f] = r; if (filter == f) Reload(); });
-                return;
-            }
-            Reload();
-        }
-
-        /// <summary>Shows the list again after something changed.</summary>
+        /// <summary>Shows everything again after something changed.</summary>
         public void Reload()
         {
-            IEnumerable<Item> list = host.Items;
-            if (filter == "favs") list = list.Where(i => host.IsFav(i.Slug));
-            else if (filter == "free") list = list.Where(i => i.Free);
-            else if (filter == "hidden") list = list.Where(i => host.IsHidden(i.Slug));
-            else if (filter.StartsWith("q:"))
-            {
-                string q = filter.Substring(2);
-                bool tag = Views.Any(v => v[1] == filter);
-                HashSet<string> r;
-                found.TryGetValue(filter, out r);
-                list = list.Where(i => (r != null && r.Contains(i.Slug)) || (!tag && i.Title.ToLowerInvariant().Contains(q)));
-            }
-            wall.Message = host.Items.Count == 0 ? "Fetching the list of wallpapers…" : filter == "favs" ? "Right-click a wallpaper to make it a favourite." : "Nothing here.";
-            wall.Show(list.ToList());
-            use.Text = host.SignedIn ? "Use as wallpaper" : "Sign in…";
-            ShowStatus();
+            var t = new List<Item>();
+            var captions = new List<string>();
+            Action<Item, string> add = (it, s) => { if (it != null) { t.Add(it); captions.Add(s); } };
+            add(host.PreviousItem, "Previous");
+            add(host.NowItem, "Now");
+            add(host.NextItem, "Next");
+            top.Show(t, captions);
+            hint.Text = host.GalleryHint;
+            bool more = host.GalleryButton != null;
+            extra.Text = host.GalleryButton ?? "";
+            if (extra.Visible != more || top.RowHeight + (int)(8 * k) != top.Height) { extra.Visible = more; }
+            Arrange();
+            Filter();
         }
 
-        public void Progress(int n, int of)
+        void Filter()
         {
-            if (host.Items.Count > 0) return;
-            wall.Message = "Fetching the list of wallpapers… page " + n + " of " + of;
-            wall.Invalidate();
+            string key = ViewKey, q = Typed;
+            HashSet<string> inView = null, byWord = null;
+            bool looking = key.StartsWith("q:") && !found.TryGetValue(key, out inView);
+            found.TryGetValue("q:" + q, out byWord);
+            var list = host.Items.Where(i =>
+                (key.StartsWith("q:") ? inView != null && inView.Contains(i.Slug) : host.InView(i, key))
+                && (!favs.Checked || host.IsFav(i.Slug))
+                && (q.Length == 0 || i.Title.ToLowerInvariant().Contains(q) || (byWord != null && byWord.Contains(i.Slug)))).ToList();
+            all.Message = host.Items.Count == 0 ? progress ?? "Fetching the list of wallpapers…" : looking ? "Looking…"
+                : favs.Checked ? "No favourites here. Click the ☆ under a wallpaper to add it." : "Nothing found.";
+            all.Show(list, null);
         }
 
-        void ShowStatus()
+        void LookUpTyped()
         {
-            var it = wall.Selected;
-            use.Enabled = !host.SignedIn || it != null;
-            status.ForeColor = c.Muted;
-            status.Text = !host.SignedIn ? "Sign in to vlad.studio to download wallpapers. Artwork © Vlad Gerasimov"
-                : it != null ? it.Title + "  © Vlad Gerasimov" + (!host.Premium && !it.Free ? "  (premium)" : "")
-                : wall.Count + " wallpapers. Double-click one to use it.";
+            typing.Stop();
+            if (Typed.Length >= 3) LookUp("q:" + Typed);
         }
 
-        void Use(Item it) { if (host.SignedIn) host.Use(it); else host.SignIn(); }
+        /// <summary>Asks the site which wallpapers have a tag or a word.</summary>
+        void LookUp(string key)
+        {
+            if (host.GalleryViews == null || !key.StartsWith("q:") || found.ContainsKey(key)) return;
+            host.Search(key.Substring(2), r => { if (IsDisposed) return; found[key] = r ?? new HashSet<string>(); Filter(); if (r == null) found.Remove(key); });
+        }
+
+        public void Progress(int page, int of)
+        {
+            progress = "Fetching the list of wallpapers… page " + page + " of " + of;
+            if (host.Items.Count == 0) Filter();
+        }
     }
 
-    /// <summary>The scrolling wall itself: only what is on screen gets loaded and drawn.</summary>
-    class Wall : ScrollableControl
+    /// <summary>Pictures with a title and a star, in rows. Only what is on screen gets loaded and drawn.</summary>
+    class Cards : ScrollableControl
     {
         readonly IGalleryHost host;
-        readonly Palette c;
+        readonly GalleryLook c;
         readonly float k;
+        readonly bool scrolls;
+        readonly ToolTip tip = new ToolTip();
+        readonly Action<Image> redraw;
         List<Item> list = new List<Item>();
-        int sel = -1;
+        List<string> captions;
+        int focus = -1, hover = -1;
+        bool overStar;
         public string Message = "";
-        public event Action<Item> Chosen;
-        public event Action Picked;
-        public Item Selected { get { return sel >= 0 && sel < list.Count ? list[sel] : null; } }
-        public int Count { get { return list.Count; } }
 
-        public Wall(IGalleryHost host, Palette c, float k)
+        public Cards(IGalleryHost host, GalleryLook c, float k, bool scrolls)
         {
-            this.host = host; this.c = c; this.k = k;
-            BackColor = c.Wall; ForeColor = c.Ink;
-            AutoScroll = true;
+            this.host = host; this.c = c; this.k = k; this.scrolls = scrolls;
+            redraw = _ => { if (!IsDisposed) Invalidate(); };
+            BackColor = c.Back; ForeColor = c.Ink;
+            AutoScroll = scrolls;
             TabStop = true;
-            AccessibleName = "Wallpapers";
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
         }
 
-        public void Show(List<Item> items)
+        public void Show(List<Item> items, List<string> names)
         {
-            string keep = Selected == null ? null : Selected.Slug;
-            list = items;
-            sel = keep == null ? -1 : list.FindIndex(i => i.Slug == keep);
+            string keep = focus >= 0 && focus < list.Count ? list[focus].Slug : null;
+            list = items; captions = names;
+            focus = keep == null ? -1 : list.FindIndex(i => i.Slug == keep);
+            if (hover >= list.Count) hover = -1;
             Fit();
             Invalidate();
         }
 
-        int M { get { return (int)(18 * k); } }
-        int Cols { get { return Math.Max(1, (ClientSize.Width - M) / (int)(236 * k)); } }
-        int CellW { get { return (ClientSize.Width - M) / Cols; } }
+        int M { get { return (int)(16 * k); } }
+        int Cols { get { return scrolls ? Math.Max(1, (ClientSize.Width - M) / (int)(236 * k)) : 3; } }
+        int CellW { get { return scrolls ? (ClientSize.Width - M) / Cols : Math.Min((int)(290 * k), (ClientSize.Width - M) / 3); } }
         int PicW { get { return CellW - M; } }
-        int PicH { get { return PicW * 10 / 16; } }
-        int CellH { get { return PicH + (int)(54 * k); } }
+        int PicH { get { return (int)(PicW / c.Shape); } }
+        int LineH { get { return (int)(19 * k); } }
+        int CaptionH { get { return scrolls ? 0 : LineH; } }
+        public int RowHeight { get { return CaptionH + PicH + (int)(32 * k); } }
+        int StarW { get { return (int)(28 * k); } }
 
-        void Fit() { AutoScrollMinSize = new Size(0, (list.Count + Cols - 1) / Cols * CellH + M); }
+        void Fit() { if (scrolls) AutoScrollMinSize = new Size(0, (list.Count + Cols - 1) / Cols * (RowHeight + M / 2) + M / 2); }
 
         protected override void OnResize(EventArgs e) { base.OnResize(e); if (list != null) Fit(); }
         protected override void OnScroll(ScrollEventArgs e) { base.OnScroll(e); Invalidate(); }
         protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Invalidate(); }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); if (focus < 0 && list.Count > 0) focus = 0; Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
 
-        Rectangle Cell(int i)
+        Rectangle Picture(int i)
         {
-            return new Rectangle(M + i % Cols * CellW, (int)(6 * k) + i / Cols * CellH + AutoScrollPosition.Y, PicW, CellH);
+            return new Rectangle(M + i % Cols * CellW, i / Cols * (RowHeight + M / 2) + CaptionH + (scrolls ? AutoScrollPosition.Y + (int)(3 * k) : 0), PicW, PicH);
         }
+
+        Rectangle Star(int i)
+        {
+            var p = Picture(i);
+            return new Rectangle(p.Right - StarW, p.Bottom + (int)(3 * k), StarW, (int)(26 * k));
+        }
+
+        int First { get { return scrolls ? Math.Max(0, -AutoScrollPosition.Y / (RowHeight + M / 2)) * Cols : 0; } }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(c.Wall);
+            g.Clear(c.Back);
             if (list.Count == 0)
             {
                 TextRenderer.DrawText(g, Message, Font, ClientRectangle, c.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 return;
             }
-            int first = Math.Max(0, (-AutoScrollPosition.Y / CellH) * Cols), last = Math.Min(list.Count, first + (ClientSize.Height / CellH + 2) * Cols);
-            using (var small = new Font(Font.FontFamily, Font.SizeInPoints - 1f))
+            string now = host.NowItem == null ? null : host.NowItem.Slug;
             using (var bold = new Font(Font, FontStyle.Bold))
-                for (int i = first; i < last; i++) Draw(g, i, small, bold);
+            using (var star = new Font(Font.FontFamily, Font.SizeInPoints + 3))
+                for (int i = First; i < list.Count && Picture(i).Top < ClientSize.Height; i++) Draw(g, i, now, bold, star);
         }
 
-        void Draw(Graphics g, int i, Font small, Font bold)
+        void Draw(Graphics g, int i, string now, Font bold, Font star)
         {
+            const TextFormatFlags left = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter;
             var it = list[i];
-            var r = Cell(i);
-            var f = new Rectangle(r.X, r.Y, PicW, PicH);
-            int t = (int)Math.Max(3, 3 * k), mat = (int)(7 * k);
-            using (var sh = new SolidBrush(Color.FromArgb(60, 0, 0, 0))) g.FillRectangle(sh, f.X + t, f.Bottom, f.Width - 2 * t, t);
-            using (var b = new SolidBrush(i == sel ? c.Accent : c.Frame)) g.FillRectangle(b, f);
-            f.Inflate(-t, -t);
-            using (var b = new SolidBrush(c.Mat)) g.FillRectangle(b, f);
-            f.Inflate(-mat, -mat);
-            var img = host.Thumb(it, Invalidate);
-            if (img != null)
+            var p = Picture(i);
+            if (captions != null) TextRenderer.DrawText(g, captions[i], Font, new Rectangle(p.X, p.Y - LineH - (int)(2 * k), p.Width, LineH), c.Muted, left);
+
+            bool lit = i == hover && !overStar || i == focus && Focused;
+            int t = (int)Math.Max(2, 3 * k);
+            var f = p;
+            if (c.Framed)
+            {
+                using (var b = new SolidBrush(it.Slug == now || lit ? c.Accent : c.Frame)) g.FillRectangle(b, f);
+                f.Inflate(-t, -t);
+                using (var b = new SolidBrush(c.Mat)) g.FillRectangle(b, f);
+                f.Inflate(-2 * t, -2 * t);
+            }
+            var img = host.Thumb(it, redraw);
+            if (img == null) using (var b = new SolidBrush(c.Field)) g.FillRectangle(b, f);
+            else
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBilinear;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.DrawImage(img, f);
-                if (host.IsHidden(it.Slug)) using (var v = new SolidBrush(Color.FromArgb(170, c.Mat))) g.FillRectangle(v, f);
+                g.PixelOffsetMode = PixelOffsetMode.Default;
             }
-            int y = r.Y + PicH + t + (int)(4 * k), h = (int)(18 * k);
-            const TextFormatFlags tf = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-            TextRenderer.DrawText(g, it.Title, bold, new Rectangle(r.X, y, PicW, h), c.Ink, tf);
-            var notes = new List<string>();
-            if (it.Slug == host.Current) notes.Add("On your screen");
-            if (host.IsFav(it.Slug)) notes.Add("★ Favourite");
-            if (host.IsHidden(it.Slug)) notes.Add("Skipped");
-            TextRenderer.DrawText(g, string.Join(", ", notes), small, new Rectangle(r.X, y + h, PicW, h), c.Muted, tf);
+            if (!c.Framed && (it.Slug == now || lit))
+                using (var pen = new Pen(c.Accent, t)) g.DrawRectangle(pen, p.X + t / 2, p.Y + t / 2, p.Width - t, p.Height - t);
+
+            var s = Star(i);
+            TextRenderer.DrawText(g, it.Title, it.Slug == now ? bold : Font, new Rectangle(p.X, s.Y, p.Width - StarW, s.Height), c.Ink, left);
+            bool on = host.IsFav(it.Slug);
+            TextRenderer.DrawText(g, on ? "★" : "☆", star, s, on || i == hover && overStar ? c.Accent : c.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
-        int Hit(Point p)
+        int Hit(Point at, out bool star)
         {
-            for (int i = Math.Max(0, (-AutoScrollPosition.Y / CellH) * Cols); i < list.Count; i++)
+            star = false;
+            for (int i = First; i < list.Count; i++)
             {
-                var r = Cell(i);
-                if (r.Y > ClientSize.Height) break;
-                if (r.Contains(p)) return i;
+                var p = Picture(i);
+                if (p.Top > ClientSize.Height) break;
+                if (Star(i).Contains(at)) { star = true; return i; }
+                if (p.Contains(at)) return i;
             }
             return -1;
         }
 
-        void Select(int i)
+        protected override void OnMouseMove(MouseEventArgs e)
         {
-            sel = i;
-            if (i >= 0)
-            {
-                var r = Cell(i);
-                if (r.Top < 0) AutoScrollPosition = new Point(0, -AutoScrollPosition.Y + r.Top - M / 2);
-                else if (r.Bottom > ClientSize.Height) AutoScrollPosition = new Point(0, -AutoScrollPosition.Y + r.Bottom - ClientSize.Height);
-            }
+            base.OnMouseMove(e);
+            bool s;
+            int i = Hit(e.Location, out s);
+            if (i == hover && s == overStar) return;
+            hover = i; overStar = s;
+            Cursor = i >= 0 ? Cursors.Hand : Cursors.Default;
+            tip.SetToolTip(this, i < 0 ? "" : s ? "Favourite" : "Use “" + list[i].Title + "”");
             Invalidate();
-            if (Picked != null) Picked();
         }
 
-        protected override void OnMouseDown(MouseEventArgs e)
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = -1; Invalidate(); }
+
+        protected override void OnMouseClick(MouseEventArgs e)
         {
+            base.OnMouseClick(e);
             Focus();
-            Select(Hit(e.Location));
-            if (e.Button == MouseButtons.Right && Selected != null) Menu(Selected).Show(this, e.Location);
-            base.OnMouseDown(e);
+            bool star;
+            int i = Hit(e.Location, out star);
+            if (i < 0) return;
+            focus = i;
+            var it = list[i];
+            if (e.Button == MouseButtons.Right) More(it, e.Location);
+            else if (e.Button != MouseButtons.Left) return;
+            else if (star) host.SetFav(it, !host.IsFav(it.Slug));
+            else host.Use(it);
         }
 
-        protected override void OnMouseDoubleClick(MouseEventArgs e)
+        void More(Item it, Point at)
         {
-            if (e.Button == MouseButtons.Left && Selected != null && Chosen != null) Chosen(Selected);
+            var m = new ContextMenuStrip();
+            m.Items.Add("Use as wallpaper", null, (o, e) => host.Use(it));
+            m.Items.Add(host.IsFav(it.Slug) ? "Remove from favourites" : "Add to favourites", null, (o, e) => host.SetFav(it, !host.IsFav(it.Slug)));
+            host.Extras(it, m);
+            m.Show(this, at);
         }
 
         protected override bool IsInputKey(Keys key)
@@ -315,25 +462,30 @@ namespace JonSolberg.Vladstudio
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            int rows = Math.Max(1, ClientSize.Height / CellH) * Cols;
+            base.OnKeyDown(e);
+            if (list.Count == 0) return;
+            int page = Math.Max(1, ClientSize.Height / RowHeight) * Cols;
             int d = e.KeyCode == Keys.Left ? -1 : e.KeyCode == Keys.Right ? 1 : e.KeyCode == Keys.Up ? -Cols : e.KeyCode == Keys.Down ? Cols
-                : e.KeyCode == Keys.PageUp ? -rows : e.KeyCode == Keys.PageDown ? rows : 0;
-            if (d != 0 && list.Count > 0) Select(Math.Max(0, Math.Min(list.Count - 1, sel < 0 ? 0 : sel + d)));
-            else if (e.KeyCode == Keys.Enter && Selected != null && Chosen != null) Chosen(Selected);
-            else if (e.KeyCode == Keys.Apps && Selected != null) Menu(Selected).Show(this, Cell(sel).Location);
-            else { base.OnKeyDown(e); return; }
+                : e.KeyCode == Keys.PageUp ? -page : e.KeyCode == Keys.PageDown ? page : 0;
+            if (d != 0) { focus = Math.Max(0, Math.Min(list.Count - 1, focus + d)); Reveal(); }
+            else if (focus < 0) return;
+            else if (e.KeyCode == Keys.Enter) host.Use(list[focus]);
+            else if (e.KeyCode == Keys.Space) host.SetFav(list[focus], !host.IsFav(list[focus].Slug));
+            else if (e.KeyCode == Keys.Apps) More(list[focus], Picture(focus).Location);
+            else return;
             e.Handled = true;
         }
 
-        ContextMenuStrip Menu(Item it)
+        void Reveal()
         {
-            var m = new ContextMenuStrip();
-            m.Items.Add("Use as wallpaper", null, (o, e) => Chosen(it));
-            m.Items.Add(host.IsFav(it.Slug) ? "Remove from favourites" : "Add to favourites", null, (o, e) => host.ToggleFav(it));
-            m.Items.Add(host.IsHidden(it.Slug) ? "Use in rotation again" : "Skip in rotation", null, (o, e) => host.ToggleHidden(it));
-            m.Items.Add("Save a copy to Pictures", null, (o, e) => host.SaveCopy(it));
-            m.Items.Add("See it on vlad.studio", null, (o, e) => host.OpenPage(it));
-            return m;
+            if (scrolls)
+            {
+                var p = Picture(focus);
+                int bottom = p.Top + RowHeight, y = -AutoScrollPosition.Y;
+                if (p.Top < 0) AutoScrollPosition = new Point(0, y + p.Top - M / 2);
+                else if (bottom > ClientSize.Height) AutoScrollPosition = new Point(0, y + bottom - ClientSize.Height);
+            }
+            Invalidate();
         }
     }
 }
