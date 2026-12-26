@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setTheme(theme(this));
         super.onCreate(savedInstanceState);
         web = new WebView(this);
         frame = inset(this, web);
@@ -79,9 +80,14 @@ public class MainActivity extends Activity {
         return f;
     }
 
+    static int theme(Activity a) {
+        return Core.dark(a) ? R.style.Theme_Wallpapers_Night : R.style.Theme_Wallpapers_Day;
+    }
+
     /** Colours everything around the page: the edges and the status and navigation bars. */
     static void paint(Activity a, View frame, WebView page) {
         boolean dark = Core.dark(a);
+        a.setTheme(theme(a));   // for dialogs opened from now on
         int bg = dark ? 0xFF191B1A : 0xFFE9E6DE;
         frame.setBackgroundColor(bg);
         page.setBackgroundColor(bg);

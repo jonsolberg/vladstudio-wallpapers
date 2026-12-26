@@ -26,8 +26,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Vladstudio Wallpapers")]
 [assembly: AssemblyProduct("Vladstudio Wallpapers")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Jon Solberg – GNU GPL v3")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 namespace JonSolberg.Vladstudio
 {
@@ -75,7 +75,7 @@ namespace JonSolberg.Vladstudio
 
     class App : ApplicationContext, IGalleryHost
     {
-        public const string Version = "1.2";
+        public const string Version = "1.3";
         const string Kofi = "https://ko-fi.com/jonsolberg";
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "vladstudio-wallpapers";
         static readonly string[] Weekdays = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
@@ -813,7 +813,7 @@ namespace JonSolberg.Vladstudio
             m.Items.Add(Check("Start when I log in", Autostart, v => { Autostart = v; Build(); }));
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Entry("Artwork © Vlad Gerasimov, vlad.studio", () => Open(Site.Home + "/")));
-            m.Items.Add(Entry("Support me on Ko-fi", () => Open(Kofi)));
+            m.Items.Add(Entry("❤️ Support me on Ko-fi", () => Open(Kofi)));
             m.Items.Add(Entry("Version " + Version + " (unofficial), © 2026 Jon Solberg", () => Open("https://github.com/jonsolberg/vladstudio-wallpapers")));
             if (SignedIn) m.Items.Add(Entry("Sign out of vlad.studio", SignOut));
             m.Items.Add(Entry("Quit", Quit));

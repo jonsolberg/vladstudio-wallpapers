@@ -28,7 +28,7 @@ for _name in ('AyatanaAppIndicator3', 'AppIndicator3'):
     except (ValueError, ImportError, KeyError):
         pass
 
-VERSION = '1.0'
+VERSION = '1.1'
 APP = 'vladstudio-wallpapers'
 REPO = 'https://github.com/jonsolberg/vladstudio-wallpapers'
 TEST = os.environ.get('VLADSTUDIO_TEST_SITE', '')       # a local stand-in for the site, see tests/
@@ -1069,7 +1069,7 @@ class App:
         check('Start when I log in', os.path.exists(AUTOSTART), lambda v: (self.set_autostart(v), self.build()))
         m.append(Gtk.SeparatorMenuItem())
         item('Artwork © Vlad Gerasimov, vlad.studio', lambda: open_uri(vlad.BASE + '/'))
-        item('Support me on Ko-fi', lambda: open_uri('https://ko-fi.com/jonsolberg'))
+        item('❤️ Support me on Ko-fi', lambda: open_uri('https://ko-fi.com/jonsolberg'))
         item('Version %s (unofficial), © 2026 Jon Solberg' % VERSION, lambda: open_uri(REPO))
         if s.plan:
             item('Sign out of vlad.studio', self.sign_out)

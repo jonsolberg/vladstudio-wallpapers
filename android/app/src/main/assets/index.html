@@ -12,7 +12,7 @@ html.dark{color-scheme:dark;--bg:#191b1a;--ink:#ebe8df;--muted:#a3a89f;--card:#2
 html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Roboto,system-ui,sans-serif}
 [hidden]{display:none!important}
 button{font:inherit;color:inherit}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:focus-visible,input:focus-visible,.drop:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 header{padding:20px 16px 4px;display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
 h1{margin:0;font:700 2.1rem/1 "sans-serif-condensed","Roboto Condensed","Arial Narrow",sans-serif;letter-spacing:-.01em}
 .sub{color:var(--muted);font-size:.84rem;margin-top:5px}
@@ -79,7 +79,14 @@ main{padding:14px 16px 40px}
 .seg button[aria-pressed="true"]{background:var(--accent);color:var(--on)}
 .sel{display:flex;gap:12px;padding:12px 0;flex-wrap:wrap}
 .sel label{display:flex;flex-direction:column;gap:4px;font-size:.82rem;color:var(--muted);flex:1;min-width:120px}
-select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:0;padding:10px}
+.drop{display:flex;align-items:center;gap:10px;font:inherit;font-size:1rem;color:var(--ink);background:var(--card);border:1px solid var(--line);padding:12px;width:100%;text-align:left;cursor:pointer}
+.drop span{flex:1;min-width:0}.drop svg{width:16px;height:16px;flex:none;color:var(--muted)}
+.sheet{position:fixed;inset:0;z-index:15;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:24px}
+.sheet .box{background:var(--bg);border:3px solid var(--frame);width:100%;max-width:360px;max-height:100%;display:flex;flex-direction:column}
+html.dark .sheet .box{border-color:var(--line)}
+.sheet h2{margin:0;padding:16px 18px 10px;font-size:1.05rem;border-bottom:1px solid var(--ink)}
+.sheet .list{overflow-y:auto;padding:0 18px 8px;overscroll-behavior:contain}
+.sheet .opt:last-child{border-bottom:0}
 .note{color:var(--muted);font-size:.84rem;margin:0 0 20px}
 
 .hist{list-style:none;margin:0;padding:0}
@@ -172,7 +179,7 @@ select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var
       <button class="opt" type="button" id="site"><span class="l">Visit vlad.studio</span></button></div>
     <div class="group"><h2>App</h2><p>© 2026 Jon Solberg. Free and open source (GPL v3), no ads.</p>
       <button class="opt" type="button" id="gh"><span class="l">Source code on GitHub</span></button>
-      <button class="opt" type="button" id="kofi"><span class="l">Support me</span></button></div>
+      <button class="opt" type="button" id="kofi"><span class="l">❤️ Support me</span></button></div>
   </section>
 </main>
 
@@ -202,6 +209,10 @@ select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var
       <button class="vbtn" id="vsite" type="button">See it on vlad.studio</button>
     </div>
   </div>
+</div>
+
+<div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheett">
+  <div class="box"><h2 id="sheett"></h2><div class="list" id="sheetl" role="radiogroup" aria-labelledby="sheett"></div></div>
 </div>
 
 <div class="toast" id="toast" role="status"></div>
@@ -363,7 +374,7 @@ document.querySelectorAll('[data-set]').forEach(b=>b.onclick=async()=>{
   refreshState(); showView(); renderNow(); renderHist();
   toast(r.ok?'Set on '+TARGET[t].toLowerCase():r.message,!r.ok); if(r.signIn){renderAccount();A.signIn();}
 });
-window.onBack=()=>{ if(!$('viewer').hidden){closeView();return true;} if(curTab!=='gallery'){selTab('gallery');return true;} return false; };
+window.onBack=()=>{ if(!$('sheet').hidden){closeSheet();return true;} if(!$('viewer').hidden){closeView();return true;} if(curTab!=='gallery'){selTab('gallery');return true;} return false; };
 window.onResumeApp=()=>{ const was=S.plan; refreshState(); renderAccount(); renderNow(); renderHist(); if(was!==S.plan){renderChips(); renderAuto();} };
 
 /* ---------- tabs ---------- */
@@ -379,25 +390,43 @@ function set(k,v){A.set(k,String(v)); refreshState(); theme(); renderAuto(); ren
 function opt(kind,key,val,label,small){const on=kind==='radio'?S[key]===val:!!S[key];
   return `<button class="opt" type="button" role="${kind==='radio'?'radio':'switch'}" aria-checked="${on}" data-k="${key}" data-v="${kind==='radio'?val:!on}">`+
     (kind==='radio'?'<span class="radio"></span>':'')+`<span class="l">${label}${small?`<small>${small}</small>`:''}</span>`+(kind==='switch'?'<span class="sw"></span>':'')+'</button>';}
+/* A choice from a list, in the app's own style (Android's lists follow the phone's theme, not the app's). */
+const drops={};
+function drop(key,label,options){
+  drops[key]={label,options};
+  const cur=options.find(o=>String(o[0])===String(S[key]))||options[0];
+  return `<label>${label}<button type="button" class="drop" data-drop="${key}" aria-haspopup="dialog"><span>${esc(cur[1])}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button></label>`;
+}
+function openSheet(key){
+  const d=drops[key]; $('sheet').dataset.key=key; $('sheett').textContent=d.label;
+  $('sheetl').innerHTML=d.options.map(([v,l])=>`<button class="opt" type="button" role="radio" aria-checked="${String(S[key])===String(v)}" data-pick="${v}"><span class="radio"></span><span class="l">${esc(l)}</span></button>`).join('');
+  $('sheet').hidden=false;
+  const on=$('sheetl').querySelector('[aria-checked="true"]'); if(on){on.scrollIntoView({block:'center'}); on.focus({preventScroll:true});}
+}
+function closeSheet(){ $('sheet').hidden=true; const b=document.querySelector(`[data-drop="${$('sheet').dataset.key}"]`); if(b) b.focus({preventScroll:true}); }
+$('sheet').addEventListener('click',e=>{ const b=e.target.closest('[data-pick]');
+  if(b){ set($('sheet').dataset.key,b.dataset.pick); closeSheet(); } else if(e.target.id==='sheet') closeSheet(); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&!$('sheet').hidden) closeSheet(); });
+
 function renderAuto(){
   $('modes').innerHTML='<h2>Change the wallpaper</h2>'+MODES.map(([v,l,s])=>opt('radio','mode',v,l,s)).join('');
   const w=$('when'), ws=$('whensel'), m=S.mode;
   w.hidden=!(m==='hours'||m==='daily'||m==='weekly');
-  const hrs=Array.from({length:24},(_,h)=>`<option value="${h}"${S.hour===h?' selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('');
-  ws.innerHTML = m==='hours' ? `<label>Every<select data-k="hours">${[1,2,3,6,12].map(h=>`<option value="${h}"${S.hours===h?' selected':''}>${h} hour${h>1?'s':''}</option>`).join('')}</select></label>`
-    : (m==='weekly'?`<label>Day<select data-k="weekday">${DAYS.map(([v,l])=>`<option value="${v}"${S.weekday===v?' selected':''}>${l}</option>`).join('')}</select></label>`:'')+`<label>Time<select data-k="hour">${hrs}</select></label>`;
+  const hrs=Array.from({length:24},(_,h)=>[h,String(h).padStart(2,'0')+':00']);
+  ws.innerHTML = m==='hours' ? drop('hours','Every',[1,2,3,6,12].map(h=>[h,h+' hour'+(h>1?'s':'')]))
+    : (m==='weekly'?drop('weekday','Day',DAYS):'')+drop('hour','Time',hrs);
   $('target').innerHTML=[['home','Home'],['lock','Lock'],['both','Both']].map(([v,l])=>`<button type="button" data-k="target" data-v="${v}" aria-pressed="${S.target===v}">${l}</button>`).join('');
   $('theme').innerHTML=[['auto','Auto'],['light','Light'],['dark','Dark']].map(([v,l])=>`<button type="button" data-k="theme" data-v="${v}" aria-pressed="${S.theme===v}">${l}</button>`).join('');
   $('order').innerHTML=[['random','Shuffle'],['order','Newest to oldest']].map(([v,l])=>`<button type="button" data-k="order" data-v="${v}" aria-pressed="${S.order===v}">${l}</button>`).join('');
   $('toggles1').innerHTML=opt('switch','favOnly',0,'Only favourites',S.favs.length?S.favs.length+' marked with ★':'Mark some with ★ in the gallery first')+
     opt('switch','newFirst',0,'New wallpapers first','Show newly published ones before the rest');
   const szs=['auto','1080x2340','1290x2796','2160x4680','1536x2048','2048x2732','3072x4096'];
-  $('toggles2').innerHTML=`<div class="sel"><label>Picture size<select data-k="size">${szs.map(z=>`<option value="${z}"${S.size===z?' selected':''}>${z==='auto'?'Fits this screen ('+S.autoSize.replace('x','×')+')':z.replace('x','×')}</option>`).join('')}</select></label></div>`+opt('switch','wifiOnly',0,'Only on Wi-Fi','Don’t download wallpapers over mobile data')+
+  $('toggles2').innerHTML='<div class="sel">'+drop('size','Picture size',szs.map(z=>[z,z==='auto'?'Fits this screen ('+S.autoSize.replace('x','×')+')':z.replace('x','×')]))+'</div>'+opt('switch','wifiOnly',0,'Only on Wi-Fi','Don’t download wallpapers over mobile data')+
     opt('switch','notifyNew',0,'Tell me about new wallpapers',S.notifyNew&&!S.notifyAllowed?'Notifications are blocked – allow them in Android settings':'A notification when new ones are published');
   $('ver').textContent=S.version;
 }
 $('auto').addEventListener('click',e=>{const b=e.target.closest('[data-k][data-v]'); if(!b) return; set(b.dataset.k,b.dataset.v);});
-$('auto').addEventListener('change',e=>{const s=e.target.closest('select[data-k]'); if(s) set(s.dataset.k,s.value);});
+$('auto').addEventListener('click',e=>{const b=e.target.closest('[data-drop]'); if(b) openSheet(b.dataset.drop);});
 $('site').onclick=()=>A.open('https://vlad.studio/');
 $('gh').onclick=()=>A.open('https://github.com/jonsolberg/vladstudio-wallpapers');
 $('kofi').onclick=()=>A.open('https://ko-fi.com/jonsolberg');

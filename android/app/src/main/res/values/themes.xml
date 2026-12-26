@@ -7,4 +7,23 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
+    <!-- Chosen in the app, whatever the phone uses. -->
+    <style name="Theme.Wallpapers.Day" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFE9E6DE</item>
+        <item name="android:colorBackgroundFloating">#FFF4F2EC</item>
+        <item name="android:colorAccent">#FF1F4D3F</item>
+        <item name="android:statusBarColor">#FFE9E6DE</item>
+        <item name="android:navigationBarColor">#FFE9E6DE</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="Theme.Wallpapers.Night" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF191B1A</item>
+        <item name="android:colorBackgroundFloating">#FF222524</item>
+        <item name="android:colorAccent">#FFD9A441</item>
+        <item name="android:statusBarColor">#FF191B1A</item>
+        <item name="android:navigationBarColor">#FF191B1A</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
 </resources>

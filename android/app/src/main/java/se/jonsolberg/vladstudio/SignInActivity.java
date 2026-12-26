@@ -25,6 +25,7 @@ public class SignInActivity extends Activity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setTheme(MainActivity.theme(this));
         super.onCreate(savedInstanceState);
         web = new WebView(this);
         View frame = MainActivity.inset(this, web);
