@@ -109,8 +109,8 @@ select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var
 .toast{position:fixed;left:16px;right:16px;bottom:20px;transform:translateY(20px);opacity:0;z-index:20;background:var(--ink);color:var(--bg);padding:13px 16px;font-size:.9rem;font-weight:500;transition:all .2s;pointer-events:none}
 .toast.show{opacity:1;transform:none}
 .toast.bad{background:var(--bad);color:var(--bg)}
-.foot{color:var(--muted);font-size:.8rem;margin-top:22px}
-.foot a{color:var(--accent)}
+.group p{margin:12px 0}
+#about .opt{color:var(--accent);font-weight:600}
 </style>
 </head>
 <body>
@@ -138,6 +138,7 @@ select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var
   <button class="tab" role="tab" data-tab="gallery" aria-selected="true">Gallery</button>
   <button class="tab" role="tab" data-tab="auto" aria-selected="false">Settings</button>
   <button class="tab" role="tab" data-tab="hist" aria-selected="false">History</button>
+  <button class="tab" role="tab" data-tab="about" aria-selected="false">About</button>
 </nav>
 
 <main>
@@ -163,7 +164,15 @@ select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var
     <ul class="hist" id="histlist"></ul>
     <div class="empty" id="histempty" hidden>Wallpapers you set show up here.</div>
   </section>
-  <div class="foot" id="foot"></div>
+  <section id="about" hidden>
+    <div class="group"><h2>Vladstudio Wallpapers <span id="ver"></span></h2>
+      <p>An unofficial app for personal use, not made or endorsed by the artist. It downloads the wallpapers with your own vlad.studio account and never sees your password.</p></div>
+    <div class="group"><h2>Artwork</h2><p>All artwork © Vlad Gerasimov.</p>
+      <button class="opt" type="button" id="site"><span class="l">Visit vlad.studio</span></button></div>
+    <div class="group"><h2>App</h2><p>© 2026 Jon Solberg. Free and open source (GPL v3), no ads.</p>
+      <button class="opt" type="button" id="gh"><span class="l">Source code on GitHub</span></button>
+      <button class="opt" type="button" id="kofi"><span class="l">Support me</span></button></div>
+  </section>
 </main>
 
 <div class="viewer" id="viewer" hidden role="dialog" aria-modal="true">
@@ -356,7 +365,7 @@ window.onResumeApp=()=>{ const was=S.plan; refreshState(); renderAccount(); rend
 /* ---------- tabs ---------- */
 let curTab='gallery';
 function selTab(t){curTab=t; document.querySelectorAll('.tab').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));
-  ['gallery','auto','hist'].forEach(s=>$(s).hidden=s!==t); window.scrollTo(0,0);}
+  ['gallery','auto','hist','about'].forEach(s=>$(s).hidden=s!==t); window.scrollTo(0,0);}
 document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>selTab(b.dataset.tab));
 
 /* ---------- auto change settings ---------- */
@@ -380,13 +389,13 @@ function renderAuto(){
   const szs=['auto','1080x2340','1290x2796','2160x4680','1536x2048','2048x2732','3072x4096'];
   $('toggles2').innerHTML=`<div class="sel"><label>Picture size<select data-k="size">${szs.map(z=>`<option value="${z}"${S.size===z?' selected':''}>${z==='auto'?'Fits this screen ('+S.autoSize.replace('x','×')+')':z.replace('x','×')}</option>`).join('')}</select></label></div>`+opt('switch','wifiOnly',0,'Only on Wi-Fi','Don’t download wallpapers over mobile data')+
     opt('switch','notifyNew',0,'Tell me about new wallpapers',S.notifyNew&&!S.notifyAllowed?'Notifications are blocked – allow them in Android settings':'A notification when new ones are published');
-  $('foot').innerHTML='All artwork © <a href="#" id="site">Vlad Gerasimov, vlad.studio</a>. This is an unofficial app for personal use, not made or endorsed by him.<br><br>Vladstudio Wallpapers '+esc(S.version)+', © 2026 Jon Solberg. Free and open source (GPL v3) on <a href="#" id="gh">GitHub</a>. <a href="#" id="kofi">Support me</a>';
+  $('ver').textContent=S.version;
 }
 $('auto').addEventListener('click',e=>{const b=e.target.closest('[data-k][data-v]'); if(!b) return; set(b.dataset.k,b.dataset.v);});
 $('auto').addEventListener('change',e=>{const s=e.target.closest('select[data-k]'); if(s) set(s.dataset.k,s.value);});
-document.addEventListener('click',e=>{ if(e.target.id==='site'){e.preventDefault();A.open('https://vlad.studio/');}
-  if(e.target.id==='gh'){e.preventDefault();A.open('https://github.com/jonsolberg/vladstudio-wallpapers');}
-  if(e.target.id==='kofi'){e.preventDefault();A.open('https://ko-fi.com/jonsolberg');} });
+$('site').onclick=()=>A.open('https://vlad.studio/');
+$('gh').onclick=()=>A.open('https://github.com/jonsolberg/vladstudio-wallpapers');
+$('kofi').onclick=()=>A.open('https://ko-fi.com/jonsolberg');
 
 /* ---------- history ---------- */
 function renderHist(){
