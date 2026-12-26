@@ -11,11 +11,15 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.content.res.Configuration;
 import android.graphics.Insets;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -28,14 +32,16 @@ import org.json.JSONObject;
 /** Shows the gallery and settings page (assets/index.html) and answers its calls to window.Android. */
 public class MainActivity extends Activity {
     private WebView web;
+    private View frame;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         web = new WebView(this);
-        web.setBackgroundColor(getColor(R.color.bg));
-        setContentView(inset(this, web));
+        frame = inset(this, web);
+        setContentView(frame);
+        paint(this, frame, web);
         if (savedInstanceState == null) UpdateChecker.start(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -60,7 +66,6 @@ public class MainActivity extends Activity {
     /** Keeps the page clear of the status bar, the navigation bar and the keyboard (Android 15 draws behind them). */
     static View inset(Activity a, View v) {
         FrameLayout f = new FrameLayout(a);
-        f.setBackgroundColor(a.getColor(R.color.bg));
         f.addView(v);
         f.setOnApplyWindowInsetsListener((x, i) -> {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -72,6 +77,36 @@ public class MainActivity extends Activity {
             return i.consumeSystemWindowInsets();
         });
         return f;
+    }
+
+    /** Colours everything around the page: the edges and the status and navigation bars. */
+    static void paint(Activity a, View frame, WebView page) {
+        boolean dark = Core.dark(a);
+        int bg = dark ? 0xFF191B1A : 0xFFE9E6DE;
+        frame.setBackgroundColor(bg);
+        page.setBackgroundColor(bg);
+        Window w = a.getWindow();
+        w.setBackgroundDrawable(new ColorDrawable(bg));
+        w.setStatusBarColor(bg);
+        w.setNavigationBarColor(bg);
+        View d = w.getDecorView();
+        int icons = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        if (Build.VERSION.SDK_INT >= 30) {
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            WindowInsetsController c = d.getWindowInsetsController();
+            if (c != null) c.setSystemBarsAppearance(dark ? 0 : light, light);
+        } else {
+            int v = d.getSystemUiVisibility();
+            d.setSystemUiVisibility(dark ? v & ~icons : v | icons);
+        }
+    }
+
+    /** The phone switched between light and dark while the app was open. */
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        paint(this, frame, web);
+        web.evaluateJavascript("window.onTheme&&onTheme()", null);
     }
 
     @Override
@@ -109,6 +144,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public void set(String key, String value) {
             Core.set(MainActivity.this, key, value);
+            if ("theme".equals(key)) runOnUiThread(() -> paint(MainActivity.this, frame, web));
             if ("notifyNew".equals(key) && "true".equals(value) && android.os.Build.VERSION.SDK_INT >= 33
                     && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1));

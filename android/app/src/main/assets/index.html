@@ -7,7 +7,7 @@
 <style>
 /* A picture wall: plaster, thin frames, a paper label under each picture. */
 :root{--bg:#e9e6de;--ink:#1d211f;--muted:#5c625d;--card:#f4f2ec;--line:#c6c1b4;--accent:#1f4d3f;--on:#f4f2ec;--frame:#2a2622;--mat:#fbfaf6;--bad:#9c2f1f}
-@media (prefers-color-scheme: dark){:root{--bg:#191b1a;--ink:#ebe8df;--muted:#a3a89f;--card:#222524;--line:#3b403d;--accent:#d9a441;--on:#1d1a12;--frame:#0c0c0b;--mat:#34372f;--bad:#f09a86}}
+html.dark{color-scheme:dark;--bg:#191b1a;--ink:#ebe8df;--muted:#a3a89f;--card:#222524;--line:#3b403d;--accent:#d9a441;--on:#1d1a12;--frame:#0c0c0b;--mat:#34372f;--bad:#f09a86}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Roboto,system-ui,sans-serif}
 [hidden]{display:none!important}
@@ -156,6 +156,7 @@ select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var
     <div class="group" id="when" hidden><h2>When</h2><div class="sel" id="whensel"></div></div>
     <div class="group"><h2>Use it on</h2><div class="seg" id="target"></div></div>
     <div class="group"><h2>Which wallpaper next</h2><div class="seg" id="order"></div><div id="toggles1"></div></div>
+    <div class="group"><h2>Appearance</h2><div class="seg" id="theme"></div></div>
     <div class="group"><h2>More</h2><div id="toggles2"></div></div>
     <p class="note">Android may run automatic changes up to an hour late to save battery. You can also add a <b>Next wallpaper</b> tile to Quick Settings, or long-press the app icon for a shortcut.</p>
   </section>
@@ -224,7 +225,10 @@ const I={
 const A=window.Android;
 const TAGS=[['best','Most popular'],['favorites','Favourites on the site'],['christmas','Christmas'],['love','Love'],['abstract','Abstract'],['space','Space'],['halloween','Halloween'],['creatures','Creatures'],['maps','Maps'],['music','Music'],['nature','Nature'],['book','Books'],['house','Houses'],['tree','Trees'],['happy','Happy'],['sad','Sad']];
 const found={};
-let S=JSON.parse(A.state()), items=[], filter='all', shown=[], vi=-1, seenAtStart=S.seen||0, cbN=0;
+let S=JSON.parse(A.state());
+const theme=()=>document.documentElement.classList.toggle('dark',!!S.dark); theme();
+window.onTheme=()=>{ refreshState(); theme(); };
+let  items=[], filter='all', shown=[], vi=-1, seenAtStart=S.seen||0, cbN=0;
 function call(fn,...args){return new Promise(res=>{const n='__cb'+(++cbN);window[n]=r=>{delete window[n];res(r);};A[fn](...args,n);});}
 function refreshState(){S=JSON.parse(A.state());}
 function toast(msg,bad){const t=$('toast');t.textContent=msg;t.className='toast show'+(bad?' bad':'');clearTimeout(t._h);t._h=setTimeout(()=>t.className='toast',2600);}
@@ -371,7 +375,7 @@ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>selTab(b.dataset.tab)
 /* ---------- auto change settings ---------- */
 const MODES=[['off','Off','Only change it yourself'],['hours','Every few hours',''],['daily','Every day',''],['weekly','Every week',''],['new','When a new wallpaper is published','Checked every six hours']];
 const DAYS=[[2,'Monday'],[3,'Tuesday'],[4,'Wednesday'],[5,'Thursday'],[6,'Friday'],[7,'Saturday'],[1,'Sunday']];
-function set(k,v){A.set(k,String(v)); refreshState(); renderAuto(); renderNow();}
+function set(k,v){A.set(k,String(v)); refreshState(); theme(); renderAuto(); renderNow();}
 function opt(kind,key,val,label,small){const on=kind==='radio'?S[key]===val:!!S[key];
   return `<button class="opt" type="button" role="${kind==='radio'?'radio':'switch'}" aria-checked="${on}" data-k="${key}" data-v="${kind==='radio'?val:!on}">`+
     (kind==='radio'?'<span class="radio"></span>':'')+`<span class="l">${label}${small?`<small>${small}</small>`:''}</span>`+(kind==='switch'?'<span class="sw"></span>':'')+'</button>';}
@@ -383,6 +387,7 @@ function renderAuto(){
   ws.innerHTML = m==='hours' ? `<label>Every<select data-k="hours">${[1,2,3,6,12].map(h=>`<option value="${h}"${S.hours===h?' selected':''}>${h} hour${h>1?'s':''}</option>`).join('')}</select></label>`
     : (m==='weekly'?`<label>Day<select data-k="weekday">${DAYS.map(([v,l])=>`<option value="${v}"${S.weekday===v?' selected':''}>${l}</option>`).join('')}</select></label>`:'')+`<label>Time<select data-k="hour">${hrs}</select></label>`;
   $('target').innerHTML=[['home','Home'],['lock','Lock'],['both','Both']].map(([v,l])=>`<button type="button" data-k="target" data-v="${v}" aria-pressed="${S.target===v}">${l}</button>`).join('');
+  $('theme').innerHTML=[['auto','Auto'],['light','Light'],['dark','Dark']].map(([v,l])=>`<button type="button" data-k="theme" data-v="${v}" aria-pressed="${S.theme===v}">${l}</button>`).join('');
   $('order').innerHTML=[['random','Shuffle'],['order','Newest to oldest']].map(([v,l])=>`<button type="button" data-k="order" data-v="${v}" aria-pressed="${S.order===v}">${l}</button>`).join('');
   $('toggles1').innerHTML=opt('switch','favOnly',0,'Only favourites',S.favs.length?S.favs.length+' marked with ★':'Mark some with ★ in the gallery first')+
     opt('switch','newFirst',0,'New wallpapers first','Show newly published ones before the rest');

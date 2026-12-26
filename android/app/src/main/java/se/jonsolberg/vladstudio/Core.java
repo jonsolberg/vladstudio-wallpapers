@@ -17,6 +17,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
@@ -90,6 +91,7 @@ final class Core {
             def(s, "seen", 0L);
             def(s, "plan", "");
             def(s, "size", "auto");
+            def(s, "theme", "auto");
             def(s, "asked", false);
             def(s, "lastChange", 0L);
         } catch (JSONException ignored) { }
@@ -106,6 +108,7 @@ final class Core {
         try {
             s.put("next", nextChange(s));
             s.put("version", versionName(c));
+            s.put("dark", dark(c));
             s.put("autoSize", autoSize(c));
             s.put("notifyAllowed", notificationsAllowed(c));
         } catch (JSONException ignored) { }
@@ -118,6 +121,14 @@ final class Core {
         } catch (PackageManager.NameNotFoundException e) {
             return "";
         }
+    }
+
+    /** Whether the app should be dark: as chosen, or like the phone. */
+    static boolean dark(Context c) {
+        String t = state(c).optString("theme", "auto");
+        if (!"auto".equals(t)) return "dark".equals(t);
+        int night = c.getApplicationContext().getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return night == Configuration.UI_MODE_NIGHT_YES;
     }
 
     static void save(Context c, JSONObject s) {
